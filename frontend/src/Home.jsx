@@ -164,7 +164,7 @@ export default function Home() {
                       <span className="status-indicator-dot"></span>
                       Available
                     </div>
-                    <span className="knowledge-icon-large">📚</span>
+                    <span className="knowledge-icon-large"></span>
                   </div>
                   
                   <div className="knowledge-main">
@@ -257,7 +257,7 @@ export default function Home() {
                       <span className="status-indicator-dot"></span>
                       Available
                     </div>
-                    <span className="knowledge-icon-large">🔗</span>
+                    <span className="knowledge-icon-large"></span>
                   </div>
                   
                   <div className="knowledge-main">
@@ -343,7 +343,7 @@ export default function Home() {
                       <span className="status-indicator-dot"></span>
                       In Progress
                     </div>
-                    <span className="knowledge-icon-large">⚖️</span>
+                    <span className="knowledge-icon-large"></span>
                   </div>
                   
                   <div className="knowledge-main">
@@ -427,7 +427,7 @@ export default function Home() {
                       <span className="status-indicator-dot"></span>
                       Planned
                     </div>
-                    <span className="knowledge-icon-large">📊</span>
+                    <span className="knowledge-icon-large"></span>
                   </div>
                   
                   <div className="knowledge-main">

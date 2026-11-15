@@ -1,196 +1,284 @@
-import { useState, useRef, useEffect } from "react";
+
+import { useState, useRef, useEffect, useCallback } from "react";
 import { v4 as uuidv4 } from "uuid";
 import Layout from "./Layout";
 import "./Chatbot.css";
+
+const API_URL = (
+  import.meta.env.VITE_API_URL || "http://localhost:4000"
+).replace(/\/$/, "");
+
+const AI_URL = (
+  import.meta.env.VITE_AI_URL || "http://localhost:8000"
+).replace(/\/$/, "");
 
 export default function Chatbot() {
   const token = sessionStorage.getItem("token");
 
   const [messages, setMessages] = useState([]);
   const [showSidebar, setShowSidebar] = useState(false);
-  const [chatId, setChatId] = useState(uuidv4());
+  const [chatId, setChatId] = useState(() => uuidv4());
   const [chatList, setChatList] = useState([]);
   const [inputValue, setInputValue] = useState("");
   const [isTyping, setIsTyping] = useState(false);
+  const [isUploading, setIsUploading] = useState(false);
   const [hasInteracted, setHasInteracted] = useState(false);
 
   const messagesEndRef = useRef(null);
   const fileInputRef = useRef(null);
 
   /* ================= AUTO SCROLL ================= */
+
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    messagesEndRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "end"
+    });
+  }, [messages, isTyping, isUploading]);
 
   /* ================= FETCH CHATS ================= */
-  useEffect(() => {
-    if (token) fetchChats();
-  }, [token]);
 
-  const fetchChats = async () => {
+  const fetchChats = useCallback(async () => {
+    if (!token) return;
+
     try {
-      const res = await fetch("http://localhost:4000/chat/list", {
-        headers: { Authorization: `Bearer ${token}` }
+      const response = await fetch(`${API_URL}/chat/list`, {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
       });
-      const data = await res.json();
-      setChatList(data);
+
+      if (!response.ok) {
+        throw new Error("Unable to fetch conversations");
+      }
+
+      const data = await response.json();
+
+      const validChats = (Array.isArray(data) ? data : []).filter((chat) => {
+        if (Array.isArray(chat.messages)) {
+          return chat.messages.some(
+            (message) =>
+              message.text?.trim() &&
+              ["user", "bot"].includes(message.sender)
+          );
+        }
+
+        if (typeof chat.messageCount === "number") {
+          return chat.messageCount > 0;
+        }
+
+        // The backend should exclude empty conversations from summary-only results.
+        return Boolean(chat.title && chat.title !== "New Chat");
+      });
+
+      setChatList(validChats);
     } catch (error) {
       console.error("Failed to fetch chats:", error);
     }
-  };
+  }, [token]);
+
+  useEffect(() => {
+    fetchChats();
+  }, [fetchChats]);
 
   /* ================= SAVE CHAT ================= */
-  const saveChat = async (updatedMessages) => {
+
+  const saveChat = async (updatedMessages, currentChatId) => {
+    if (!token) return;
+
+    const hasUserMessage = updatedMessages.some(
+      (message) => message.sender === "user" && message.text?.trim()
+    );
+
+    const hasBotResponse = updatedMessages.some(
+      (message) => message.sender === "bot" && message.text?.trim()
+    );
+
+    // Never save a blank or incomplete conversation.
+    if (!hasUserMessage || !hasBotResponse) return;
+
     try {
-      const firstUserMsg = updatedMessages.find(msg => msg.sender === "user");
-      const title = firstUserMsg ? firstUserMsg.text.substring(0, 50) + "..." : "New Chat";
-      
-      await fetch("http://localhost:4000/chat/save", {
+      const firstUserMessage = updatedMessages.find(
+        (message) => message.sender === "user" && message.text?.trim()
+      );
+
+      const rawTitle = firstUserMessage.text.trim();
+      const title =
+        rawTitle.length > 50 ? `${rawTitle.slice(0, 50)}...` : rawTitle;
+
+      const response = await fetch(`${API_URL}/chat/save`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${token}`
         },
-        body: JSON.stringify({ 
-          chatId, 
+        body: JSON.stringify({
+          chatId: currentChatId,
           messages: updatedMessages,
-          title 
+          title
         })
       });
-      fetchChats();
+
+      if (!response.ok) {
+        throw new Error("Failed to save conversation");
+      }
+
+      await fetchChats();
     } catch (error) {
       console.error("Failed to save chat:", error);
     }
   };
 
-  /* ================= DELETE ================= */
+  /* ================= DELETE CHAT ================= */
+
   const deleteChat = async (id) => {
+    if (isTyping || isUploading) return;
+
     try {
-      await fetch(`http://localhost:4000/chat/${id}`, {
+      const response = await fetch(`${API_URL}/chat/${id}`, {
         method: "DELETE",
-        headers: { Authorization: `Bearer ${token}` }
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
       });
 
-      await fetchChats();
+      if (!response.ok) {
+        throw new Error("Failed to delete conversation");
+      }
 
-      if (chatId === id) newChat();
+      setChatList((previous) =>
+        previous.filter((chat) => chat.chatId !== id)
+      );
+
+      if (chatId === id) {
+        newChat();
+      }
     } catch (error) {
       console.error("Failed to delete chat:", error);
     }
   };
 
-  /* ================= LOAD ================= */
+  /* ================= LOAD CHAT ================= */
+
   const loadChat = async (id) => {
+    if (isTyping || isUploading) return;
+
     try {
-      const res = await fetch(`http://localhost:4000/chat/${id}`, {
-        headers: { Authorization: `Bearer ${token}` }
+      const response = await fetch(`${API_URL}/chat/${id}`, {
+        headers: {
+          Authorization: `Bearer ${token}`
+        }
       });
-      const data = await res.json();
+
+      if (!response.ok) {
+        throw new Error("Unable to load conversation");
+      }
+
+      const data = await response.json();
 
       setChatId(id);
-      setMessages(data.messages);
-      setShowSidebar(true);
+      setMessages(Array.isArray(data.messages) ? data.messages : []);
+      setInputValue("");
       setHasInteracted(true);
+      setShowSidebar(false);
     } catch (error) {
       console.error("Failed to load chat:", error);
     }
   };
 
   /* ================= NEW CHAT ================= */
+
   const newChat = () => {
+    if (isTyping || isUploading) return;
+
     setChatId(uuidv4());
     setMessages([]);
-    setShowSidebar(false);
-    setHasInteracted(false);
     setInputValue("");
+    setHasInteracted(false);
+    setShowSidebar(false);
   };
 
   /* ================= FORMAT LEGAL ANALYSIS ================= */
+
   const formatLegalAnalysis = (text) => {
     if (!text) return "";
-    
-    // First, escape any HTML to prevent XSS
+
     const escaped = text
-      .replace(/&/g, '&amp;')
-      .replace(/</g, '&lt;')
-      .replace(/>/g, '&gt;')
-      .replace(/"/g, '&quot;')
-      .replace(/'/g, '&#039;');
-    
-    // Then apply formatting
-    let formatted = escaped
-      // Headers
-      .replace(/## (.*?)(\n|$)/g, '<h2 class="analysis-h2">$1</h2>')
-      .replace(/### (.*?)(\n|$)/g, '<h3 class="analysis-h3">$1</h3>')
-      .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
-      .replace(/\*(.*?)\*/g, '<em>$1</em>')
-      // Lists
-      .replace(/•/g, '•')
-      .replace(/- /g, '• ')
-      // Line breaks
-      .replace(/\n\n/g, '<br/><br/>')
-      .replace(/\n/g, '<br/>');
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#039;");
 
-    // Format section headers
-    formatted = formatted.replace(/---+/g, '<hr class="analysis-hr">');
-    
-    // Format confidence levels
-    formatted = formatted.replace(/CONFIDENCE LEVEL: (High|Moderate|Limited)/g, 
-      '<div class="confidence-level confidence-$1">CONFIDENCE LEVEL: $1</div>');
-
-    // Format numbered lists
-    formatted = formatted.replace(/(\d+\.) /g, '<span class="analysis-number">$1</span> ');
-
-    return formatted;
+    return escaped
+      .replace(/^### (.*?)$/gm, '<h3 class="analysis-h3">$1</h3>')
+      .replace(/^## (.*?)$/gm, '<h2 class="analysis-h2">$1</h2>')
+      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*(.*?)\*/g, "<em>$1</em>")
+      .replace(/^---+$/gm, '<hr class="analysis-hr">')
+      .replace(
+        /CONFIDENCE LEVEL: (High|Moderate|Limited)/g,
+        '<div class="confidence-level confidence-$1">CONFIDENCE LEVEL: $1</div>'
+      )
+      .replace(/\n/g, "<br/>");
   };
 
   /* ================= SEND MESSAGE ================= */
-  const handleSend = async (e) => {
-    e.preventDefault();
-    if (!inputValue.trim() || isTyping) return;
 
-    if (!hasInteracted) {
-      setShowSidebar(true);
-      setHasInteracted(true);
-    }
+  const handleSend = async (event) => {
+    event.preventDefault();
 
-    const userMsg = {
-      id: Date.now(),
-      text: inputValue,
+    const text = inputValue.trim();
+
+    if (!text || isTyping || isUploading) return;
+
+    const currentChatId = chatId;
+
+    setHasInteracted(true);
+    setShowSidebar(false);
+
+    const userMessage = {
+      id: uuidv4(),
+      text,
       sender: "user",
-      timestamp: new Date()
+      timestamp: new Date().toISOString()
     };
 
-    const updatedMessages = [...messages, userMsg];
-    setMessages(updatedMessages);
-    setInputValue("");
-    setIsTyping(true);
+    const messagesBeforeResponse = [...messages, userMessage];
+    const botId = uuidv4();
 
-    // Create a placeholder bot message ID
-    const botId = Date.now() + 1;
-    
-    // Add placeholder bot message
-    setMessages(prev => [
-      ...prev,
+    setMessages([
+      ...messagesBeforeResponse,
       {
         id: botId,
         text: "",
         sender: "bot",
-        timestamp: new Date(),
+        timestamp: new Date().toISOString(),
         isStreaming: true
       }
     ]);
 
+    setInputValue("");
+    setIsTyping(true);
+
     try {
-      const response = await fetch("http://localhost:8000/analyze-stream", {
+      const response = await fetch(`${AI_URL}/analyze-stream`, {
         method: "POST",
         headers: {
-          "Content-Type": "application/json",
+          "Content-Type": "application/json"
         },
-        body: JSON.stringify({ case_description: userMsg.text })
+        body: JSON.stringify({
+          case_description: text
+        })
       });
 
-      if (!response.ok) throw new Error("AI request failed");
+      if (!response.ok) {
+        throw new Error(`AI request failed (${response.status})`);
+      }
+
+      if (!response.body) {
+        throw new Error("Streaming response is unavailable");
+      }
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8");
@@ -199,196 +287,266 @@ export default function Chatbot() {
 
       while (true) {
         const { done, value } = await reader.read();
+
         if (done) break;
 
-        const chunk = decoder.decode(value);
-        botText += chunk;
+        botText += decoder.decode(value, { stream: true });
 
-        // Update the placeholder message with streaming content
-        setMessages(prev =>
-          prev.map(msg =>
-            msg.id === botId
-              ? { 
-                  ...msg, 
+        setMessages((previous) =>
+          previous.map((message) =>
+            message.id === botId
+              ? {
+                  ...message,
                   text: botText,
                   formattedText: formatLegalAnalysis(botText)
                 }
-              : msg
+              : message
           )
         );
       }
 
-      // Final update to remove streaming flag
-      setMessages(prev =>
-        prev.map(msg =>
-          msg.id === botId
-            ? { 
-                ...msg, 
-                text: botText,
-                formattedText: formatLegalAnalysis(botText),
-                isStreaming: false 
-              }
-            : msg
-        )
-      );
+      botText += decoder.decode();
 
-      setIsTyping(false);
+      if (!botText.trim()) {
+        throw new Error("The AI service returned an empty response");
+      }
 
-      const finalMessages = [
-        ...updatedMessages,
-        {
-          id: botId,
-          text: botText,
-          formattedText: formatLegalAnalysis(botText),
-          sender: "bot",
-          timestamp: new Date()
-        }
-      ];
+      const botMessage = {
+        id: botId,
+        text: botText,
+        formattedText: formatLegalAnalysis(botText),
+        sender: "bot",
+        timestamp: new Date().toISOString()
+      };
 
-      saveChat(finalMessages);
+      const finalMessages = [...messagesBeforeResponse, botMessage];
 
+      setMessages(finalMessages);
+      await saveChat(finalMessages, currentChatId);
     } catch (error) {
       console.error("AI Error:", error);
-      
-      // First, turn off typing indicator
-      setIsTyping(false);
-      
-      // Then remove the streaming placeholder message
-      setMessages(prev => prev.filter(msg => msg.id !== botId));
-      
-      // Finally add error message
-      const errorMsg = {
-        id: Date.now() + 2,
-        text: "⚠️ Error connecting to legal analysis service. Please try again.",
+
+      const errorMessage = {
+        id: uuidv4(),
+        text: "The legal analysis service could not complete your request. Please try again.",
         sender: "bot",
-        timestamp: new Date()
+        timestamp: new Date().toISOString()
       };
-      
-      setMessages(prev => [...prev, errorMsg]);
-      
-      // Save the conversation with error message
-      saveChat([...updatedMessages, errorMsg]);
+
+      setMessages([...messagesBeforeResponse, errorMessage]);
+    } finally {
+      setIsTyping(false);
     }
   };
 
   /* ================= FILE UPLOAD ================= */
+
   const uploadFile = () => {
-    fileInputRef.current.click();
+    if (isTyping || isUploading) return;
+    fileInputRef.current?.click();
   };
 
-const handleFileUpload = async (e) => {
-  const file = e.target.files[0];
-  if (!file) return;
+  const handleFileUpload = async (event) => {
+    const file = event.target.files?.[0];
 
-  if (!hasInteracted) {
-    setShowSidebar(true);
+    if (!file) return;
+
+    const extension = file.name
+      .slice(file.name.lastIndexOf("."))
+      .toLowerCase();
+
+    if (![".pdf", ".txt"].includes(extension)) {
+      alert("Currently supported formats: PDF and TXT.");
+      event.target.value = "";
+      return;
+    }
+
+    const currentChatId = chatId;
+    const messagesBeforeUpload = [...messages];
+
     setHasInteracted(true);
-  }
+    setShowSidebar(false);
+    setIsUploading(true);
 
-  const userMessage = {
-    id: Date.now(),
-    text: `📄 Uploaded document: ${file.name}`,
-    sender: "user",
-    timestamp: new Date()
-  };
-
-  setMessages(prev => [...prev, userMessage]);
-  setIsTyping(true);
-
-  const formData = new FormData();
-  formData.append("file", file);
-
-  try {
-    const response = await fetch("http://localhost:4000/chat/upload", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`
-      },
-      body: formData
-    });
-
-    if (!response.ok) throw new Error("Upload failed");
-
-    const data = await response.json();
-
-    const botMessage = {
-      id: Date.now() + 1,
-      text: `Document processed successfully. ${data.chunks} chunks indexed. You can now ask questions based on this document.`,
-      sender: "bot",
-      timestamp: new Date()
+    const userMessage = {
+      id: uuidv4(),
+      text: `Uploaded document: ${file.name}`,
+      sender: "user",
+      timestamp: new Date().toISOString()
     };
 
-    setMessages(prev => [...prev, botMessage]);
+    setMessages([...messagesBeforeUpload, userMessage]);
 
-  } catch (error) {
-    console.error("Upload Error:", error);
+    const formData = new FormData();
+    formData.append("file", file);
 
-    setMessages(prev => [
-      ...prev,
-      {
-        id: Date.now() + 1,
-        text: "⚠️ Document processing failed.",
-        sender: "bot",
-        timestamp: new Date()
+    try {
+      const response = await fetch(`${API_URL}/chat/upload`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`
+        },
+        body: formData
+      });
+
+      if (!response.ok) {
+        throw new Error("Document upload failed");
       }
-    ]);
-  }
 
-  setIsTyping(false);
-};
+      const data = await response.json();
+
+      const botMessage = {
+        id: uuidv4(),
+        text: `Document processed successfully. ${
+          data.chunks ?? "The document"
+        } chunks indexed. You can now ask questions based on this document.`,
+        sender: "bot",
+        timestamp: new Date().toISOString()
+      };
+
+      const finalMessages = [
+        ...messagesBeforeUpload,
+        userMessage,
+        botMessage
+      ];
+
+      setMessages(finalMessages);
+      await saveChat(finalMessages, currentChatId);
+    } catch (error) {
+      console.error("Upload Error:", error);
+
+      const errorMessage = {
+        id: uuidv4(),
+        text: "Document processing failed. Please try again.",
+        sender: "bot",
+        timestamp: new Date().toISOString()
+      };
+
+      setMessages([
+        ...messagesBeforeUpload,
+        userMessage,
+        errorMessage
+      ]);
+    } finally {
+      setIsUploading(false);
+      event.target.value = "";
+    }
+  };
+
+  /* ================= STREAMING STATE ================= */
+
+  const hasStreamingText = messages.some(
+    (message) => message.isStreaming && message.text?.length > 0
+  );
+
+  /* ================= UI ================= */
 
   return (
     <Layout>
       <div className="chatbot-page">
         <div className="chatbot-container">
-          
-          {/* Header */}
-          <div className="chatbot-header">
-            <h1>
-              <span className="shimmer-text">⚖️ BNS Legal Assistant</span>
-            </h1>
-            <p>RAG-powered legal analysis • IPC to BNS mapping • Semantic search</p>
-          </div>
 
-          <div className={`chatbot-main ${showSidebar ? 'with-sidebar' : 'full-chat'}`}>
+          <header className="chatbot-header">
+            <div className="chatbot-heading">
+              <span className="chatbot-eyebrow">
+                LEGAL RESEARCH WORKSPACE
+              </span>
 
-            {/* Left Panel - Sidebar */}
-            <div className={`chat-sidebar ${showSidebar ? 'visible' : 'hidden'}`}>
-              
-              {/* New Chat Button */}
-              <div className="sidebar-section">
-                <button className="new-chat-btn" onClick={newChat}>
-                  <span className="new-chat-icon">+</span>
-                  <span className="new-chat-text">New Conversation</span>
+              <h1>BNS Legal Assistant</h1>
+
+              <p>
+                Research legal provisions, examine case facts and explore
+                IPC-to-BNS mapping with AI-assisted retrieval.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              className="sidebar-toggle-btn"
+              onClick={() => setShowSidebar((previous) => !previous)}
+              aria-expanded={showSidebar}
+              aria-controls="chat-history-sidebar"
+            >
+              <span className="toggle-icon" aria-hidden="true">
+                {showSidebar ? "✕" : "☰"}
+              </span>
+              <span>{showSidebar ? "Hide history" : "Chat history"}</span>
+            </button>
+          </header>
+
+          <div
+            className={`chatbot-main ${
+              showSidebar ? "with-sidebar" : "full-chat"
+            }`}
+          >
+            {/* HISTORY SIDEBAR */}
+
+            <aside
+              id="chat-history-sidebar"
+              className={`chat-sidebar ${
+                showSidebar ? "visible" : "hidden"
+              }`}
+              aria-hidden={!showSidebar}
+            >
+              <div className="sidebar-top">
+                <div className="sidebar-title-row">
+                  <h2>Workspace</h2>
+                  <button
+                    type="button"
+                    className="sidebar-close-btn"
+                    onClick={() => setShowSidebar(false)}
+                    aria-label="Close history"
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  className="new-chat-btn"
+                  onClick={newChat}
+                  disabled={isTyping || isUploading}
+                >
+                  <span>＋</span>
+                  New Conversation
                 </button>
               </div>
-              
-              {/* Previous Chats */}
-              <div className="sidebar-section">
-                <h3>
-                  <span className="section-icon">📋</span>
-                  Previous Chats
-                </h3>
+
+              <section className="sidebar-section">
+                <h3>Conversation History</h3>
+
                 <div className="chat-list">
                   {chatList.length === 0 ? (
                     <div className="empty-state">
-                      <span className="empty-icon">💬</span>
-                      <p>No saved chats</p>
+                      <span>◷</span>
+                      <p>No conversations yet</p>
+                      <small>Your saved chats will appear here.</small>
                     </div>
                   ) : (
-                    chatList.map(chat => (
+                    chatList.map((chat) => (
                       <div key={chat.chatId} className="chat-item">
                         <button
-                          className={`chat-item-btn ${chatId === chat.chatId ? 'active' : ''}`}
+                          type="button"
+                          className={`chat-item-btn ${
+                            chatId === chat.chatId ? "active" : ""
+                          }`}
                           onClick={() => loadChat(chat.chatId)}
+                          title={chat.title}
+                          disabled={isTyping || isUploading}
                         >
-                          <span className="chat-icon">📄</span>
-                          <span className="chat-title-text">{chat.title || "Untitled Chat"}</span>
+                          <span className="chat-icon">▤</span>
+                          <span className="chat-title-text">
+                            {chat.title || "Untitled conversation"}
+                          </span>
                         </button>
+
                         <button
+                          type="button"
                           className="chat-delete-btn"
                           onClick={() => deleteChat(chat.chatId)}
-                          aria-label="Delete chat"
+                          aria-label="Delete conversation"
+                          title="Delete conversation"
+                          disabled={isTyping || isUploading}
                         >
                           ×
                         </button>
@@ -396,145 +554,250 @@ const handleFileUpload = async (e) => {
                     ))
                   )}
                 </div>
-              </div>
+              </section>
 
-              {/* Document Upload */}
-              <div className="sidebar-section">
-                <h3>
-                  <span className="section-icon">📁</span>
-                  Upload Document
-                </h3>
-                <button className="upload-btn" onClick={uploadFile}>
-                  Choose File
+              <section className="sidebar-section upload-section">
+                <h3>Documents</h3>
+
+                <button
+                  type="button"
+                  className="upload-btn"
+                  onClick={uploadFile}
+                  disabled={isTyping || isUploading}
+                >
+                  <span>＋</span>
+                  Upload document
                 </button>
+
                 <input
                   ref={fileInputRef}
                   type="file"
-                  style={{ display: "none" }}
-                  accept=".pdf,.doc,.docx,.txt"
+                  hidden
+                  accept=".pdf,.txt"
                   onChange={handleFileUpload}
                 />
+
                 <p className="upload-hint">
-                  PDF, DOC, DOCX, TXT
+                  Supported formats: PDF and TXT
                 </p>
-              </div>
+              </section>
 
-              {/* Info Section */}
-              <div className="sidebar-section info-section">
-                <h3>
-                  <span className="section-icon">ℹ️</span>
-                  About
-                </h3>
-                <p className="info-text">
-                  RAG system using BGE-large embeddings and FAISS for semantic search.
-                  Retrieves top 8 relevant sections with similarity threshold 0.40.
-                </p>
-              </div>
-            </div>
+              <section className="sidebar-info">
+                <span className="info-symbol">i</span>
+                <div>
+                  <strong>About this assistant</strong>
+                  <p>
+                    Uses BGE embeddings and FAISS-based retrieval to find
+                    relevant legal material for your query.
+                  </p>
+                </div>
+              </section>
+            </aside>
 
-            {/* Right Panel - Chat Interface */}
-            <div className="chat-interface">
-              
-              {/* Messages Area */}
+            {/* BACKDROP */}
+
+            {showSidebar && (
+              <button
+                type="button"
+                className="sidebar-backdrop"
+                aria-label="Close conversation history"
+                onClick={() => setShowSidebar(false)}
+              />
+            )}
+
+            {/* CHAT PANEL */}
+
+            <section className="chat-interface">
               <div className="messages-container">
                 <div className="messages-wrapper">
+
                   {messages.length === 0 ? (
                     <div className="welcome-screen">
-                      <div className="welcome-icon">⚖️</div>
-                      <h2>BNS Legal Assistant</h2>
-                      <p>Describe your case for professional legal analysis</p>
+                      <div className="welcome-icon">⚖</div>
+
+                      <span className="welcome-eyebrow">
+                        AI-ASSISTED LEGAL RESEARCH
+                      </span>
+
+                      <h2>How can I help with your case?</h2>
+
+                      <p>
+                        Describe the facts of a case or ask about a provision
+                        under the Bharatiya Nyaya Sanhita.
+                      </p>
+
                       <div className="example-queries">
-                        <button 
+                        <button
+                          type="button"
                           className="example-query-btn"
-                          onClick={() => setInputValue("A person intentionally stabbed another causing death. What are the legal implications under BNS?")}
+                          onClick={() =>
+                            setInputValue(
+                              "A person intentionally stabbed another causing death. What are the legal implications under BNS?"
+                            )
+                          }
                         >
-                          "Intentional stabbing causing death"
+                          <span>01</span>
+                          <span>Intentional stabbing causing death</span>
+                          <span>↗</span>
                         </button>
-                        <button 
+
+                        <button
+                          type="button"
                           className="example-query-btn"
-                          onClick={() => setInputValue("Someone took money from a bank account using stolen credentials. What BNS sections apply?")}
+                          onClick={() =>
+                            setInputValue(
+                              "Someone took money from a bank account using stolen credentials. What BNS sections apply?"
+                            )
+                          }
                         >
-                          "Bank fraud with stolen credentials"
+                          <span>02</span>
+                          <span>Bank fraud using stolen credentials</span>
+                          <span>↗</span>
                         </button>
-                        <button 
+
+                        <button
+                          type="button"
                           className="example-query-btn"
-                          onClick={() => setInputValue("A person was threatened with death if they didn't transfer property. Analyze under BNS.")}
+                          onClick={() =>
+                            setInputValue(
+                              "A person was threatened with death if they didn't transfer property. Analyze under BNS."
+                            )
+                          }
                         >
-                          "Criminal intimidation for property"
+                          <span>03</span>
+                          <span>Criminal intimidation for property</span>
+                          <span>↗</span>
                         </button>
                       </div>
                     </div>
                   ) : (
-                    <>
-                      {messages.map((msg) => (
-                        <div key={msg.id} className={`message-item ${msg.sender}`}>
+                    messages
+                      .filter(
+                        (message) =>
+                          !(message.isStreaming && !message.text)
+                      )
+                      .map((message) => (
+                        <div
+                          key={message.id}
+                          className={`message-item ${message.sender}`}
+                        >
                           <div className="message-avatar">
-                            {msg.sender === "bot" ? "⚖️" : "👤"}
+                            {message.sender === "bot" ? "⚖" : "Y"}
                           </div>
+
                           <div className="message-bubble">
-                            {msg.sender === "bot" ? (
-                              <div 
+                            <div className="message-sender">
+                              {message.sender === "bot"
+                                ? "Legal Assistant"
+                                : "You"}
+                            </div>
+
+                            {message.sender === "bot" ? (
+                              <div
                                 className="message-text formatted-analysis"
-                                dangerouslySetInnerHTML={{ 
-                                  __html: msg.formattedText || formatLegalAnalysis(msg.text) 
+                                dangerouslySetInnerHTML={{
+                                  __html:
+                                    message.formattedText ||
+                                    formatLegalAnalysis(message.text)
                                 }}
                               />
                             ) : (
-                              <div className="message-text">{msg.text}</div>
+                              <div className="message-text">
+                                {message.text}
+                              </div>
                             )}
+
                             <div className="message-time">
-                              {new Date(msg.timestamp).toLocaleTimeString([], { 
-                                hour: '2-digit', 
-                                minute: '2-digit' 
-                              })}
+                              {new Date(message.timestamp).toLocaleTimeString(
+                                [],
+                                {
+                                  hour: "2-digit",
+                                  minute: "2-digit"
+                                }
+                              )}
                             </div>
                           </div>
                         </div>
-                      ))}
-                      
-                      {/* {isTyping && (
-                        <div className="message-item bot">
-                          <div className="message-avatar">⚖️</div>
-                          <div className="typing-indicator">
-                            <span></span>
-                            <span></span>
-                            <span></span>
-                          </div>
-                        </div>
-                      )} */}
-                    </>
+                      ))
                   )}
-                  
+
+                  {(isUploading || (isTyping && !hasStreamingText)) && (
+                    <div
+                      className="message-item bot processing-message"
+                      role="status"
+                      aria-live="polite"
+                    >
+                      <div className="message-avatar">⚖</div>
+
+                      <div className="processing-card">
+                        <div className="processing-dots">
+                          <span />
+                          <span />
+                          <span />
+                        </div>
+
+                        <div className="processing-copy">
+                          <strong>
+                            {isUploading
+                              ? "Processing document"
+                              : "Analyzing your case"}
+                          </strong>
+                          <span>
+                            {isUploading
+                              ? "Extracting and indexing document content..."
+                              : "Retrieving relevant legal provisions and preparing your analysis..."}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
                   <div ref={messagesEndRef} />
                 </div>
               </div>
 
-              {/* Input Form */}
+              {/* MESSAGE INPUT */}
+
               <form className="chat-input-form" onSubmit={handleSend}>
-                <input
-                  type="text"
-                  className="chat-input-field"
-                  value={inputValue}
-                  onChange={(e) => setInputValue(e.target.value)}
-                  placeholder="Describe your case for legal analysis..."
-                  autoFocus
-                />
-                <button 
-                  type="submit" 
-                  className="chat-send-btn"
-                  disabled={!inputValue.trim() || isTyping}
-                >
-                  {isTyping ? 'Analyzing...' : 'Analyze'}
-                </button>
+                <div className="chat-input-wrapper">
+                  <input
+                    type="text"
+                    className="chat-input-field"
+                    value={inputValue}
+                    onChange={(event) => setInputValue(event.target.value)}
+                    placeholder="Describe your case or ask a legal question..."
+                    disabled={isTyping || isUploading}
+                    autoComplete="off"
+                  />
+
+                  <button
+                    type="submit"
+                    className="chat-send-btn"
+                    disabled={
+                      !inputValue.trim() || isTyping || isUploading
+                    }
+                  >
+                    {isTyping
+                      ? "Analyzing..."
+                      : isUploading
+                        ? "Uploading..."
+                        : "Analyze"}
+                    <span>→</span>
+                  </button>
+                </div>
+
+                <p className="input-helper">
+                  AI-generated legal research can contain errors. Verify
+                  applicable provisions and consult a qualified legal
+                  professional.
+                </p>
               </form>
 
-              {/* Footer Note */}
-              <div className="chat-footer">
-                <p className="disclaimer">
-                  RAG-based legal analysis • Retrieves from 358 BNS sections • Similarity threshold 0.40
-                </p>
-              </div>
-            </div>
+              <footer className="chat-footer">
+                <span>LEXAI</span>
+                <span>Legal research assistant · BNS 2023</span>
+              </footer>
+            </section>
           </div>
         </div>
       </div>

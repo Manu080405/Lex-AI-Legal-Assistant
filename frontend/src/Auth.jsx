@@ -1,55 +1,117 @@
+
 import { useState } from "react";
 import { useNavigate, Link } from "react-router-dom";
 import Layout from "./Layout";
 import "./Auth.css";
 
+// Use VITE_API_URL in production.
+// Local development falls back to localhost.
+const API_URL = (
+  import.meta.env.VITE_API_URL || "http://localhost:4000"
+).replace(/\/$/, "");
+
 export default function Auth() {
   const [isLogin, setIsLogin] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
-  const [formData, setFormData] = useState({});
+  const [formData, setFormData] = useState({
+    fullName: "",
+    email: "",
+    organization: "",
+    password: "",
+    confirmPassword: ""
+  });
+
   const [message, setMessage] = useState("");
-  const [showResend, setShowResend] = useState(false);
   const [messageType, setMessageType] = useState("error");
 
   const navigate = useNavigate();
 
   const loginFields = [
-    { name: "email", type: "email", placeholder: "Professional Email Address" },
-    { name: "password", type: "password", placeholder: "Password" }
+    {
+      name: "email",
+      type: "email",
+      placeholder: "Professional Email Address"
+    },
+    {
+      name: "password",
+      type: "password",
+      placeholder: "Password"
+    }
   ];
 
   const signupFields = [
-    { name: "fullName", type: "text", placeholder: "Full Legal Name" },
-    { name: "email", type: "email", placeholder: "Professional Email Address" },
-    { name: "organization", type: "text", placeholder: "Law Firm / University" },
-    { name: "password", type: "password", placeholder: "Create Secure Password" },
-    { name: "confirmPassword", type: "password", placeholder: "Confirm Password" }
+    {
+      name: "fullName",
+      type: "text",
+      placeholder: "Full Legal Name"
+    },
+    {
+      name: "email",
+      type: "email",
+      placeholder: "Professional Email Address"
+    },
+    {
+      name: "organization",
+      type: "text",
+      placeholder: "Law Firm / University"
+    },
+    {
+      name: "password",
+      type: "password",
+      placeholder: "Create Secure Password"
+    },
+    {
+      name: "confirmPassword",
+      type: "password",
+      placeholder: "Confirm Password"
+    }
   ];
 
   const fields = isLogin ? loginFields : signupFields;
 
+  // ============================================================
+  // INPUT HANDLING
+  // ============================================================
+
   const handleChange = (e) => {
-    setFormData({ ...formData, [e.target.name]: e.target.value });
+    const { name, value } = e.target;
+
+    setFormData((prev) => ({
+      ...prev,
+      [name]: value
+    }));
+
+    if (message) {
+      setMessage("");
+    }
   };
+
+  // ============================================================
+  // LOGIN / SIGNUP TAB SWITCHING
+  // ============================================================
 
   const handleTabSwitch = (loginMode) => {
     setIsLogin(loginMode);
     setMessage("");
-    setShowResend(false);
     setMessageType("error");
   };
 
-  // 🔐 UPDATED LOGIC HERE
+  // ============================================================
+  // FORM SUBMISSION
+  // ============================================================
+
   const handleSubmit = async (e) => {
     e.preventDefault();
+
     setMessage("");
     setMessageType("error");
-    setShowResend(false);
 
+    if (isLoading) return;
+
+    // Password validation for signup
     if (!isLogin) {
-
-      // Strong Password Validation
-      const passwordRegex = /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
+      const passwordRegex =
+        /^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[\W_]).{8,}$/;
 
       if (!passwordRegex.test(formData.password)) {
         setMessage(
@@ -65,86 +127,121 @@ export default function Auth() {
     }
 
     setIsLoading(true);
+
     const endpoint = isLogin ? "login" : "signup";
 
     try {
-      const res = await fetch(`http://localhost:4000/auth/${endpoint}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: formData.fullName,
-          email: formData.email,
-          password: formData.password
-        })
-      });
+      const payload = isLogin
+        ? {
+            email: formData.email.trim(),
+            password: formData.password
+          }
+        : {
+            name: formData.fullName.trim(),
+            email: formData.email.trim(),
+            organization: formData.organization.trim(),
+            password: formData.password
+          };
+
+      const res = await fetch(
+        `${API_URL}/auth/${endpoint}`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(payload)
+        }
+      );
 
       const data = await res.json();
 
       if (!res.ok) {
-        if (data.msg === "Please verify your email first.") {
-          setMessage("Your email is not verified. Please verify your account.");
-          setShowResend(true);
-          return;
-        }
-        throw new Error(data.msg || "Authentication failed");
+        throw new Error(
+          data.msg || "Authentication failed. Please try again."
+        );
       }
 
+      // ========================================================
+      // LOGIN SUCCESS
+      // ========================================================
+
       if (isLogin) {
+        if (!data.token) {
+          throw new Error("Authentication token was not received.");
+        }
+
         sessionStorage.setItem("token", data.token);
+
+        if (data.user) {
+          sessionStorage.setItem(
+            "user",
+            JSON.stringify(data.user)
+          );
+        }
+
         navigate("/chatbot");
+
       } else {
+        // ======================================================
+        // SIGNUP SUCCESS
+        // ======================================================
+
         setMessageType("success");
-        setMessage("Signup successful! Please verify your email before logging in.");
+        setMessage(
+          "Account created successfully! You can now log in."
+        );
+
+        setFormData((prev) => ({
+          ...prev,
+          fullName: "",
+          organization: "",
+          password: "",
+          confirmPassword: ""
+        }));
+
         setIsLogin(true);
       }
 
     } catch (err) {
-      setMessage(err.message);
+      console.error("Authentication Error:", err);
+
+      setMessage(
+        err.message || "Something went wrong. Please try again."
+      );
+
+      setMessageType("error");
+
     } finally {
       setIsLoading(false);
     }
   };
 
-  const handleResendVerification = async () => {
-    try {
-      const res = await fetch("http://localhost:4000/auth/resend-verification", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: formData.email })
-      });
-
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.msg);
-
-      setMessageType("success");
-      setMessage("Verification email resent successfully.");
-      setShowResend(false);
-    } catch (err) {
-      setMessage(err.message);
-    }
-  };
-
-  const handleInputChange = (e) => {
-    handleChange(e);
-    if (message) {
-      setMessage("");
-      setShowResend(false);
-    }
-  };
+  // ============================================================
+  // UI
+  // ============================================================
 
   return (
     <Layout>
       <div className="auth-page">
         <div className="auth-page-container">
 
-          {/* Left Panel */}
+          {/* LEFT PANEL */}
+
           <div className="auth-left-panel">
+
             <div className="legal-icon">
               <div className="scale-icon">⚖️</div>
               <div className="book-icon">📚</div>
               <div className="ai-icon">🤖</div>
             </div>
-            <h2>{isLogin ? "Welcome Back" : "Join the Legal AI Revolution"}</h2>
+
+            <h2>
+              {isLogin
+                ? "Welcome Back"
+                : "Join the Legal AI Revolution"}
+            </h2>
+
             <p>
               {isLogin
                 ? "Access advanced legal analytics and AI-powered research tools."
@@ -152,98 +249,163 @@ export default function Auth() {
             </p>
 
             <div className="auth-features">
+
               <div className="auth-feature">
                 <span className="feature-icon">🔒</span>
                 <span>Secure & Encrypted</span>
               </div>
+
               <div className="auth-feature">
                 <span className="feature-icon">⚡</span>
                 <span>Real-time Analysis</span>
               </div>
+
               <div className="auth-feature">
                 <span className="feature-icon">👥</span>
                 <span>Collaborative Tools</span>
               </div>
+
             </div>
           </div>
 
-          {/* Right Panel */}
+          {/* RIGHT PANEL */}
+
           <div className="auth-right-panel">
+
             <div className="auth-header">
-              <h1 className="shimmer-text">{isLogin ? "Login" : "Create Account"}</h1>
+
+              <h1 className="shimmer-text">
+                {isLogin ? "Login" : "Create Account"}
+              </h1>
+
               <p>
                 {isLogin
                   ? "Sign in to continue your legal research"
                   : "Start your journey with AI Legal Intelligence"}
               </p>
+
             </div>
 
+            {/* AUTH TOGGLE */}
+
             <div className="auth-toggle">
+
               <button
-                className={`toggle-btn ${isLogin ? "active" : ""}`}
+                type="button"
+                className={`toggle-btn ${
+                  isLogin ? "active" : ""
+                }`}
                 onClick={() => handleTabSwitch(true)}
+                disabled={isLoading}
               >
                 Login
               </button>
+
               <button
-                className={`toggle-btn ${!isLogin ? "active" : ""}`}
+                type="button"
+                className={`toggle-btn ${
+                  !isLogin ? "active" : ""
+                }`}
                 onClick={() => handleTabSwitch(false)}
+                disabled={isLoading}
               >
                 Sign Up
               </button>
+
             </div>
 
+            {/* STATUS MESSAGE */}
+
             {message && (
-              <div className={`auth-message ${messageType === "success" ? "success-message" : "error-message"}`}>
+              <div
+                className={`auth-message ${
+                  messageType === "success"
+                    ? "success-message"
+                    : "error-message"
+                }`}
+                role="alert"
+              >
                 <span className="message-icon">
                   {messageType === "success" ? "✓" : "⚠️"}
                 </span>
-                <span className="message-text">{message}</span>
-                {showResend && (
-                  <button
-                    type="button"
-                    className="resend-btn"
-                    onClick={handleResendVerification}
-                  >
-                    Resend Verification Email
-                  </button>
-                )}
+
+                <span className="message-text">
+                  {message}
+                </span>
               </div>
             )}
 
-            <form className="auth-form" onSubmit={handleSubmit}>
+            {/* AUTH FORM */}
+
+            <form
+              className="auth-form"
+              onSubmit={handleSubmit}
+            >
+
               {fields.map((field) => (
-                <div key={field.name} className="form-group">
+                <div
+                  key={field.name}
+                  className="form-group"
+                >
+
                   <input
                     name={field.name}
                     type={field.type}
                     placeholder={field.placeholder}
-                    required
+                    required={
+                      field.name !== "organization"
+                    }
                     className="form-input"
-                    onChange={handleInputChange}
+                    value={formData[field.name]}
+                    onChange={handleChange}
+                    autoComplete={
+                      field.name === "password"
+                        ? isLogin
+                          ? "current-password"
+                          : "new-password"
+                        : field.name === "email"
+                          ? "email"
+                          : "off"
+                    }
+                    disabled={isLoading}
                   />
+
                   <div className="input-border"></div>
+
                 </div>
               ))}
 
+              {/* LOGIN OPTIONS */}
+
               {isLogin && (
                 <div className="form-options">
+
                   <label className="checkbox-label">
                     <input type="checkbox" />
                     <span className="checkmark"></span>
                     Remember me
                   </label>
-                  <Link to="/forgot-password" className="forgot-link">
+
+                  <Link
+                    to="/forgot-password"
+                    className="forgot-link"
+                  >
                     Forgot Password?
                   </Link>
+
                 </div>
               )}
 
+              {/* SUBMIT BUTTON */}
+
               <button
                 type="submit"
-                className={`submit-btn ${isLoading ? "loading" : ""}`}
+                className={`submit-btn ${
+                  isLoading ? "loading" : ""
+                }`}
                 disabled={isLoading}
               >
+
                 {isLoading ? (
                   <>
                     <span className="spinner"></span>
@@ -260,20 +422,33 @@ export default function Auth() {
                     Create Professional Account
                   </>
                 )}
+
               </button>
+
             </form>
 
+            {/* FOOTER */}
+
             <div className="auth-footer">
+
               <p>
-                {isLogin ? "Don't have an account?" : "Already have an account?"}
+                {isLogin
+                  ? "Don't have an account?"
+                  : "Already have an account?"}
+
                 <button
+                  type="button"
                   className="switch-auth"
                   onClick={() => handleTabSwitch(!isLogin)}
+                  disabled={isLoading}
                 >
                   {isLogin ? " Sign Up" : " Login"}
                 </button>
+
               </p>
+
             </div>
+
           </div>
         </div>
       </div>

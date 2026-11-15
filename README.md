@@ -1,4 +1,5 @@
 
+<<<<<<< HEAD
 <div align="center">
 
 <img src="https://img.shields.io/badge/version-1.0.0--beta-blue?style=for-the-badge" alt="Version"/>
@@ -533,3 +534,47 @@ LexAI is an **AI-powered research and educational tool**. It is **not** a substi
 *Built for legal research and education purposes*
 
 </div>
+=======
+
+```
+Legal-Chatbot
+├─ ai-service
+│  ├─ app.py
+│  ├─ appdemo.py
+│  └─ __pycache__
+│     └─ app.cpython-313.pyc
+├─ backend
+│  ├─ chat-history
+│  ├─ index.js
+│  ├─ package-lock.json
+│  └─ package.json
+├─ frontend
+│  ├─ eslint.config.js
+│  ├─ index.html
+│  ├─ package-lock.json
+│  ├─ package.json
+│  ├─ public
+│  │  └─ vite.svg
+│  ├─ README.md
+│  ├─ src
+│  │  ├─ App.css
+│  │  ├─ App.jsx
+│  │  ├─ assets
+│  │  │  └─ react.svg
+│  │  ├─ Auth.css
+│  │  ├─ Auth.jsx
+│  │  ├─ Chatbot.css
+│  │  ├─ Chatbot.jsx
+│  │  ├─ Home.css
+│  │  ├─ Home.jsx
+│  │  ├─ index.css
+│  │  ├─ Layout.css
+│  │  ├─ Layout.jsx
+│  │  ├─ main.jsx
+│  │  ├─ VerifySuccess.css
+│  │  └─ VerifySuccess.jsx
+│  └─ vite.config.js
+└─ README.md
+
+```
+>>>>>>> 8e301c1 (Updated to Newest Version)

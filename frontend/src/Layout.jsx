@@ -49,7 +49,7 @@ export default function Layout({ children }) {
               className={`nav-link ${location.pathname === "/" ? "active" : ""}`}
               onClick={() => setIsMobileMenuOpen(false)}
             >
-              <span className="nav-icon">⚖️</span>
+              <span className="nav-icon"></span>
               <span className="nav-text">Home</span>
             </Link>
 
@@ -59,7 +59,7 @@ export default function Layout({ children }) {
                 className={`nav-link ${location.pathname === "/chatbot" ? "active" : ""}`}
                 onClick={() => setIsMobileMenuOpen(false)}
               >
-                <span className="nav-icon">🤖</span>
+                <span className="nav-icon"></span>
                 <span className="nav-text">AI Assistant</span>
               </Link>
             )}
@@ -70,7 +70,7 @@ export default function Layout({ children }) {
                 className={`nav-link ${location.pathname === "/auth" ? "active" : ""}`}
                 onClick={() => setIsMobileMenuOpen(false)}
               >
-                <span className="nav-icon">🔐</span>
+                <span className="nav-icon"></span>
                 <span className="nav-text">Login</span>
               </Link>
             ) : (
@@ -78,7 +78,7 @@ export default function Layout({ children }) {
                 logout();
                 setIsMobileMenuOpen(false);
               }}>
-                <span className="nav-icon">🚪</span>
+                <span className="nav-icon"></span>
                 <span className="nav-text">Logout</span>
               </button>
             )}
